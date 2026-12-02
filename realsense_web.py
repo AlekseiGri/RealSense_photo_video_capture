@@ -1,17 +1,17 @@
 """
-Две камеры RealSense + управление с телефона через браузер.
+Two RealSense cameras controlled from a phone browser.
 
-На телефоне: живое видео с обеих камер (только RGB), кнопка «Снять», запись видео.
-Галерея: миниатюра последнего снимка слева от кнопки → все снимки, просмотр, удаление.
-Снимки сохраняются на ноутбук в папку captures/<дата_время>/.
+Phone: live view from both cameras (RGB only), SHOOT button, video recording.
+Gallery: thumbnail of the last shot next to the button -> all shots, viewer, delete.
+Shots and videos are saved on the laptop in captures/<date_time>/.
 
-Установка:
+Install:
     pip install pyrealsense2 opencv-python numpy flask
 
-Запуск:
+Run:
     python realsense_web.py
-Затем на телефоне открыть адрес, который скрипт напечатает, например http://192.168.137.1:5000
-(телефон и ноутбук должны быть в одной Wi-Fi сети, см. инструкцию).
+Then open the address the script prints on the phone, e.g. http://192.168.137.1:5000
+(phone and laptop must be on the same Wi-Fi network).
 """
 
 import os
@@ -31,34 +31,42 @@ import shutil
 from flask import Flask, Response, abort, jsonify, request, send_file
 
 if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # иначе print() кириллицы
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # может упасть на cp1252-консоли
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # otherwise printing Cyrillic
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # can crash on a cp1252 console
 
 # COLOR_RES = (1280, 720)
 COLOR_RES = (1920, 1080)
 # FPS = 15
 FPS = 30
 
-PREVIEW_WIDTH = 480      # ширина превью для телефона (меньше = плавнее по Wi-Fi)
+# Color camera exposure, applied identically to all cameras at startup.
+# A short exposure removes motion blur but darkens the image; compensate with
+# more light (best) or GAIN (adds noise).
+AUTO_EXPOSURE = False
+EXPOSURE = 40            # in 0.1 ms units: 40 = 4 ms (camera default 156 = 15.6 ms)
+GAIN = 100               # 0..128, camera default 64
+POWER_LINE_FREQUENCY = 3  # against banding from flickering lights: 0 off, 1 = 50 Hz, 2 = 60 Hz, 3 auto
+
+PREVIEW_WIDTH = 480      # phone preview width (smaller = smoother over Wi-Fi)
 PREVIEW_FPS = 10
 PREVIEW_QUALITY = 65
 
 OUT_DIR = "captures"
 PORT = 5000
 
-STATS_PERIOD = 5  # раз в столько секунд во время записи печатать статистику fps по камерам
+STATS_PERIOD = 5  # while recording, print per-camera fps stats every this many seconds
 
-VIDEO_FOURCC = cv2.VideoWriter_fourcc(*"mp4v")  # единственный кодек, который тут стабильно
-                                                 # пишется без доп. DLL (без H.264); см. README-заметку ниже
+VIDEO_FOURCC = cv2.VideoWriter_fourcc(*"mp4v")  # the only codec that writes reliably here without
+                                                 # extra DLLs (H.264 needs the OpenH264 DLL)
 
 
 def set_mp4_duration(path, seconds):
-    """Растягивает/сжимает длительность кадров в заголовке mp4 так, чтобы видео
-    длилось `seconds`. VideoWriter пишет файл с номинальным FPS, а реальный fps
-    (сколько кадров успели закодировать) ниже — без правки видео играет ускоренным.
-    Правим только числа в атомах moov (stts/mdhd/tkhd/mvhd/elst), размер полей не
-    меняется, поэтому это мгновенно и без перекодирования. В память читаем только
-    moov (несколько КБ), а не весь файл — видео может весить гигабайты."""
+    """Stretch/shrink the frame durations in the mp4 header so the video lasts
+    `seconds`. VideoWriter stamps the file with the nominal FPS, but the real fps
+    (how many frames were actually encoded) can be lower, and without this fix the
+    video plays back sped up. Only numbers in the moov atoms (stts/mdhd/tkhd/mvhd/elst)
+    change and field sizes stay the same, so this is instant and needs no re-encode.
+    Only moov (a few KB) is read into memory, not the whole file, which can be GBs."""
     with open(path, "r+b") as f:
         f.seek(0, os.SEEK_END)
         file_size = f.tell()
@@ -104,7 +112,7 @@ def set_mp4_duration(path, seconds):
             raise ValueError(f"нет атома {need.decode()}")
 
     def field(body, v0_off, v1_off):
-        # (смещение, формат) поля длительности для version 0 / version 1 атома
+        # (offset, format) of the duration field for a version 0 / version 1 atom
         return (body + v0_off, ">I") if data[body] == 0 else (body + v1_off, ">Q")
 
     def put(pos_fmt, value):
@@ -151,7 +159,8 @@ class Camera:
         cfg = rs.config()
         cfg.enable_device(serial)
         cfg.enable_stream(rs.stream.color, *COLOR_RES, rs.format.bgr8, FPS)
-        self.pipeline.start(cfg)
+        profile = self.pipeline.start(cfg)
+        self._apply_exposure(profile.get_device().first_color_sensor())
         self.latest_color = None
         self.lock = threading.Lock()
         self.new_frame_event = threading.Event()
@@ -167,11 +176,22 @@ class Camera:
         self.running = True
         threading.Thread(target=self._loop, daemon=True).start()
 
+    def _apply_exposure(self, sensor):
+        sensor.set_option(rs.option.power_line_frequency, POWER_LINE_FREQUENCY)
+        sensor.set_option(rs.option.enable_auto_exposure, 1 if AUTO_EXPOSURE else 0)
+        if AUTO_EXPOSURE:
+            print(f"[{self.serial}] автоэкспозиция включена")
+            return
+        sensor.set_option(rs.option.exposure, EXPOSURE)
+        sensor.set_option(rs.option.gain, GAIN)
+        print(f"[{self.serial}] выдержка {sensor.get_option(rs.option.exposure) / 10:g} мс, "
+              f"gain {sensor.get_option(rs.option.gain):g}")
+
     def _reset_stats(self):
         self.stat_t0 = time.time()
-        self.stat_in = 0          # кадров дошло до нас
-        self.stat_lost = 0        # пропусков в номерах кадров камеры
-        self.stat_proc = 0.0      # суммарное время обработки кадра в _loop
+        self.stat_in = 0          # frames that reached us
+        self.stat_lost = 0        # gaps in the camera's frame numbers
+        self.stat_proc = 0.0      # total frame processing time in _loop
         self.stat_written0 = self.rec_frame_count
         self.last_frame_no = None
 
@@ -193,9 +213,9 @@ class Camera:
                 time.sleep(0.5)
 
     def _update_stats(self, color, proc_time):
-        # Номер кадра ставит сама камера: дырка в нумерации значит, что кадр
-        # потерялся по дороге (USB/драйвер) или SDK выкинул его, потому что мы
-        # не успели забрать. Время обработки показывает, не тормозит ли сам цикл.
+        # The camera numbers its frames: a gap means a frame was lost on the way
+        # (USB/driver) or the SDK dropped it because we didn't pick it up in time.
+        # Processing time shows whether this loop itself is the bottleneck.
         fn = color.get_frame_number()
         if self.last_frame_no is not None and fn > self.last_frame_no + 1:
             self.stat_lost += fn - self.last_frame_no - 1
@@ -229,12 +249,12 @@ class Camera:
         self.record_thread.start()
 
     def _record_loop(self):
-        # Пишем кадр ровно тогда, когда он реально пришёл с камеры (ждём сигнала
-        # от _loop), в отдельном потоке — не по таймеру с повтором последнего
-        # кадра (это даёт видимые замирания/рывки) и не прямо в _loop() (кодировщик
-        # тогда тормозит захват кадров с камеры). Если кодирование не успевает за
-        # кадрами — просто пропускаем лишние, а не дублируем; настоящий fps для
-        # правильной длительности считаем по факту в stop_recording.
+        # Write each frame exactly when it arrives from the camera (signalled by
+        # _loop), in a separate thread: not on a timer that repeats the last frame
+        # (that causes visible freezes/stutter) and not inside _loop() (the encoder
+        # would then slow down frame capture). If encoding falls behind, extra
+        # frames are skipped rather than duplicated; the real fps for the correct
+        # duration is computed afterwards in stop_recording.
         while not self.record_stop_event.is_set():
             if not self.new_frame_event.wait(timeout=0.5):
                 continue
@@ -325,8 +345,8 @@ def start_recording_all():
 
 
 def stop_recording_all():
-    # recording_lock держим только для быстрого переключения состояния: опрос
-    # /record/status тоже берёт этот лок, и не должен ждать закрытия файлов.
+    # Hold recording_lock only for the quick state switch: /record/status polling
+    # takes the same lock and must not wait for the files to be closed.
     with recording_lock:
         if not recording_state["active"]:
             return {"ok": False, "error": "not recording"}
@@ -396,7 +416,7 @@ def record_status():
 
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_\-]+(\.(jpg|png|mp4))?$")
-DELETED_DIR = "_deleted"  # «удалённые» снимки переносятся сюда, а не стираются
+DELETED_DIR = "_deleted"  # "deleted" shots are moved here, not erased
 thumb_cache = {}
 
 
@@ -411,7 +431,7 @@ def shot_path(folder, name=None):
 
 @app.route("/shots")
 def shots():
-    """Список снимков, новые сверху."""
+    """List of shots, newest first."""
     if not os.path.isdir(OUT_DIR):
         return jsonify([])
     items = []
@@ -428,7 +448,7 @@ def shots():
 
 @app.route("/recordings")
 def recordings():
-    """Список видеозаписей, новые сверху."""
+    """List of video recordings, newest first."""
     if not os.path.isdir(OUT_DIR):
         return jsonify([])
     items = []
@@ -469,9 +489,9 @@ def shot_delete(folder):
     dst_root = os.path.join(OUT_DIR, DELETED_DIR)
     os.makedirs(dst_root, exist_ok=True)
     dst = os.path.join(dst_root, folder)
-    # copytree отдельно от удаления исходника: сразу после остановки записи
-    # Windows/FFmpeg может на миг удерживать .mp4 занятым для удаления/переименования
-    # (но не для чтения) — повторный shutil.move в этом случае вложил бы папку саму в себя
+    # copytree separately from deleting the source: right after a recording stops,
+    # Windows/FFmpeg may briefly keep the .mp4 locked for delete/rename (not for read),
+    # and retrying shutil.move in that case would nest the folder inside itself
     if not os.path.exists(dst):
         shutil.copytree(p, dst)
     for attempt in range(10):
@@ -595,7 +615,7 @@ function src(folder, serial, thumb) {
   return `/shot/${folder}/${serial}_color.jpg` + (thumb ? "?thumb=1" : "");
 }
 
-// ---------- камера ----------
+// ---------- camera ----------
 function render() {
   const box = $("cams");
   box.innerHTML = "";
@@ -645,7 +665,7 @@ btn.onclick = async () => {
   btn.classList.remove("wait");
 };
 
-// ---------- запись видео ----------
+// ---------- video recording ----------
 let recActive = false;
 function fmtElapsed(s) {
   s = Math.floor(s);
@@ -668,7 +688,7 @@ $("rec").onclick = async () => {
 setInterval(refreshRecStatus, 1000);
 refreshRecStatus();
 
-// ---------- галерея видео ----------
+// ---------- video gallery ----------
 let recordings = [];
 async function loadRecordings() {
   recordings = await (await fetch("/recordings")).json();
@@ -706,8 +726,8 @@ function closeVideoGallery() {
 $("vidbtn").onclick = openVideoGallery;
 loadRecordings();
 
-// ---------- галерея ----------
-// Пока открыта галерея, живое видео отключаем, чтобы не грузить Wi-Fi.
+// ---------- gallery ----------
+// While the gallery is open, the live view is turned off to spare Wi-Fi.
 function openGallery() {
   $("cams").innerHTML = "";
   $("gallery").classList.add("open");
@@ -734,7 +754,7 @@ function drawGrid() {
   });
 }
 
-// ---------- просмотр ----------
+// ---------- viewer ----------
 function openViewer(i) { cur = i; drawViewer(); $("viewer").classList.add("open"); }
 function closeViewer() { $("viewer").classList.remove("open"); drawGrid(); }
 function drawViewer() {
@@ -759,7 +779,7 @@ async function del() {
   if (cur >= shots.length) cur = shots.length - 1;
   drawViewer();
 }
-// свайпы влево/вправо в просмотре
+// left/right swipes in the viewer
 let x0 = null;
 $("viewer").addEventListener("touchstart", e => x0 = e.touches[0].clientX);
 $("viewer").addEventListener("touchend", e => {
