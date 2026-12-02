@@ -31,8 +31,9 @@ import shutil
 from flask import Flask, Response, abort, jsonify, request, send_file
 
 if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # otherwise printing Cyrillic
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # can crash on a cp1252 console
+    # Localized Windows error messages (e.g. Russian) can crash print() on a cp1252 console
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 # COLOR_RES = (1280, 720)
 COLOR_RES = (1920, 1080)
@@ -79,13 +80,13 @@ def set_mp4_duration(path, seconds):
             elif size == 0:
                 size = file_size - off
             if size < 8:
-                raise ValueError(f"битый атом {typ!r}")
+                raise ValueError(f"corrupt atom {typ!r}")
             if typ == b"moov":
                 moov = (off, size)
                 break
             off += size
         if moov is None:
-            raise ValueError("нет атома moov")
+            raise ValueError("no moov atom")
         f.seek(moov[0])
         data = bytearray(f.read(moov[1]))
 
@@ -100,7 +101,7 @@ def set_mp4_duration(path, seconds):
             elif size == 0:
                 size = end - off
             if size < hdr:
-                raise ValueError(f"битый атом {typ!r}")
+                raise ValueError(f"corrupt atom {typ!r}")
             atoms.setdefault(typ, off + hdr)
             if typ in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"edts"):
                 walk(off + hdr, off + size)
@@ -109,7 +110,7 @@ def set_mp4_duration(path, seconds):
     walk(0, len(data))
     for need in (b"mvhd", b"tkhd", b"mdhd", b"stts"):
         if need not in atoms:
-            raise ValueError(f"нет атома {need.decode()}")
+            raise ValueError(f"no {need.decode()} atom")
 
     def field(body, v0_off, v1_off):
         # (offset, format) of the duration field for a version 0 / version 1 atom
@@ -130,7 +131,7 @@ def set_mp4_duration(path, seconds):
     frames = sum(c for c, _ in entries)
     old_media_dur = sum(c * d for c, d in entries)
     if not frames or not old_media_dur:
-        raise ValueError("пустая дорожка")
+        raise ValueError("empty track")
     scale = seconds * media_ts / old_media_dur
     new_media_dur = 0
     for i, (c, d) in enumerate(entries):
@@ -180,11 +181,11 @@ class Camera:
         sensor.set_option(rs.option.power_line_frequency, POWER_LINE_FREQUENCY)
         sensor.set_option(rs.option.enable_auto_exposure, 1 if AUTO_EXPOSURE else 0)
         if AUTO_EXPOSURE:
-            print(f"[{self.serial}] автоэкспозиция включена")
+            print(f"[{self.serial}] auto exposure on")
             return
         sensor.set_option(rs.option.exposure, EXPOSURE)
         sensor.set_option(rs.option.gain, GAIN)
-        print(f"[{self.serial}] выдержка {sensor.get_option(rs.option.exposure) / 10:g} мс, "
+        print(f"[{self.serial}] exposure {sensor.get_option(rs.option.exposure) / 10:g} ms, "
               f"gain {sensor.get_option(rs.option.gain):g}")
 
     def _reset_stats(self):
@@ -209,7 +210,7 @@ class Camera:
                 self.new_frame_event.set()
                 self._update_stats(color, time.time() - t_proc)
             except RuntimeError as e:
-                print(f"[{self.serial}] нет кадров: {e}")
+                print(f"[{self.serial}] no frames: {e}")
                 time.sleep(0.5)
 
     def _update_stats(self, color, proc_time):
@@ -227,9 +228,9 @@ class Camera:
             return
         if self.writer is not None:
             written = self.rec_frame_count - self.stat_written0
-            print(f"[{self.serial}] камера отдала {self.stat_in / dt:.1f} fps "
-                  f"(потеряно {self.stat_lost}), обработка {1000 * self.stat_proc / max(1, self.stat_in):.0f} мс/кадр, "
-                  f"записано {written / dt:.1f} fps")
+            print(f"[{self.serial}] camera delivered {self.stat_in / dt:.1f} fps "
+                  f"(lost {self.stat_lost}), processing {1000 * self.stat_proc / max(1, self.stat_in):.0f} ms/frame, "
+                  f"written {written / dt:.1f} fps")
         self._reset_stats()
 
     def get_color(self):
@@ -284,9 +285,9 @@ class Camera:
                 try:
                     set_mp4_duration(tmp_path, duration)
                 except Exception as e:
-                    print(f"[{self.serial}] не удалось поправить fps в {tmp_path}: {e}")
+                    print(f"[{self.serial}] could not fix fps in {tmp_path}: {e}")
             os.replace(tmp_path, final_path)
-            print(f"[{self.serial}] записано {frame_count} кадров за {duration:.1f} с "
+            print(f"[{self.serial}] wrote {frame_count} frames in {duration:.1f} s "
                   f"(~{frame_count / duration if duration else 0:.1f} fps)")
 
     def stop(self):
@@ -323,7 +324,7 @@ def capture_all():
         saved += 1
     if saved:
         shot_count += 1
-    print(f"Снимок {stamp}: камер сохранено {saved}" + (f", ошибки: {errors}" if errors else ""))
+    print(f"Shot {stamp}: saved {saved} camera(s)" + (f", errors: {errors}" if errors else ""))
     return {"ok": not errors and saved > 0, "folder": stamp, "saved": saved,
             "errors": errors, "count": shot_count}
 
@@ -340,7 +341,7 @@ def start_recording_all():
         for serial, cam in cameras.items():
             cam.start_recording(os.path.join(folder, f"{serial}_color.mp4"))
         recording_state.update(active=True, folder=stamp, start=time.time())
-        print(f"Запись видео начата: {stamp}")
+        print(f"Recording started: {stamp}")
         return {"ok": True, "folder": stamp}
 
 
@@ -361,8 +362,8 @@ def stop_recording_all():
     for serial, t in threads.items():
         t.join(timeout=120)
         if t.is_alive():
-            print(f"[{serial}] пересборка видео не укладывается в 120с, продолжаю в фоне")
-    print(f"Запись видео остановлена: {folder}, длительность {duration:.1f} с")
+            print(f"[{serial}] closing the video file took over 120 s, continuing in background")
+    print(f"Recording stopped: {folder}, duration {duration:.1f} s")
     return {"ok": True, "folder": folder, "duration": duration}
 
 
@@ -502,7 +503,7 @@ def shot_delete(folder):
             if attempt == 9:
                 raise
             time.sleep(0.3)
-    print(f"Снимок {folder} перенесён в {dst_root}")
+    print(f"{folder} moved to {dst_root}")
     return jsonify({"ok": True})
 
 
@@ -817,25 +818,25 @@ def main():
     ctx = rs.context()
     serials = [d.get_info(rs.camera_info.serial_number) for d in ctx.query_devices()]
     if not serials:
-        print("Камеры RealSense не найдены")
+        print("No RealSense cameras found")
         return
-    print("Найдены камеры:", ", ".join(serials))
+    print("Cameras found:", ", ".join(serials))
     for s in serials:
         try:
             cameras[s] = Camera(ctx, s)
         except Exception as e:
-            print(f"[{s}] не удалось запустить: {e}")
-            print(f"[{s}] вероятная причина — не хватает полосы USB для "
-                  f"{COLOR_RES[0]}x{COLOR_RES[1]}@{FPS}fps: подключите эту камеру "
-                  f"в отдельный порт USB3 напрямую (не через хаб и не в USB2-порт)")
+            print(f"[{s}] failed to start: {e}")
+            print(f"[{s}] likely cause: not enough USB bandwidth for "
+                  f"{COLOR_RES[0]}x{COLOR_RES[1]}@{FPS}fps; plug this camera "
+                  f"directly into its own USB3 port (not via a hub, not a USB2 port)")
         time.sleep(1)
     if not cameras:
-        print("Ни одна камера не запустилась")
+        print("No camera started")
         return
     if len(cameras) < len(serials):
-        print(f"\nЗапущено {len(cameras)} из {len(serials)} камер, продолжаю с тем, что есть")
+        print(f"\nStarted {len(cameras)} of {len(serials)} cameras, continuing with those")
 
-    print("\nОткройте на телефоне один из адресов:")
+    print("\nOpen one of these addresses on the phone:")
     for ip in local_ips():
         print(f"   http://{ip}:{PORT}")
     print()
