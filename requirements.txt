@@ -1,0 +1,4 @@
+pyrealsense2==2.59.2.11152
+opencv-python==5.1.0.95
+numpy==2.5.5
+flask==3.1.3

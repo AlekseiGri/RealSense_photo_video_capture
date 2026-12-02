@@ -1,0 +1,199 @@
+# RealSense photo & video capture
+
+Capture photos and video from one or more Intel RealSense cameras at the same time,
+controlled from a phone browser. Built for collecting image datasets (e.g. cables and
+debris): record video from all cameras simultaneously, then cut it into frames.
+
+- Live preview from every connected camera on the phone
+- **SHOOT**: saves one JPEG per camera, all taken at the same moment
+- **REC**: records an MP4 per camera, all started and stopped together
+- Gallery for photos and videos, with delete
+- RGB only (the depth stream is not used)
+
+Tested on Windows 11 with two RealSense D435i cameras.
+
+## Requirements
+
+**Hardware**
+- One or more Intel RealSense cameras (D400 series)
+- A USB **3** port for each camera (blue port, or USB-C)
+- A laptop and a phone on the same Wi-Fi network
+
+**Software**
+- Python **3.9 – 3.14**, 64-bit
+
+  > `pyrealsense2` only ships wheels for these Python versions. On Python 3.15 or
+  > newer, `pip install pyrealsense2` fails with *"No matching distribution found"*.
+  > If your default Python is too new, install 3.13 alongside it from
+  > [python.org](https://www.python.org/downloads/) and use it for this project (see below).
+
+- Python packages (in `requirements.txt`): `pyrealsense2`, `opencv-python`, `numpy`, `flask`
+
+You do **not** need the RealSense SDK or RealSense Viewer installed; `pyrealsense2`
+includes everything needed.
+
+## Installation
+
+From the project folder, in PowerShell:
+
+```powershell
+# 1. Create a virtual environment with a supported Python version
+#    (py -0 lists the installed versions)
+py -3.13 -m venv .venv
+
+# 2. Activate it
+.venv\Scripts\Activate.ps1
+
+# 3. Install the dependencies
+pip install -r requirements.txt
+```
+
+If PowerShell refuses to run `Activate.ps1`, allow local scripts once:
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+
+## Connecting the cameras
+
+1. Plug each camera **directly** into its own USB 3 port. Avoid USB 2 ports and,
+   where possible, passive hubs or adapters: at 1920×1080 @ 30 fps each camera needs
+   about 125 MB/s.
+2. Use the USB cable that came with the camera, or another USB 3 cable. Many USB-C
+   cables are USB 2 only and will limit the camera.
+3. Check that the cameras are detected:
+
+   ```powershell
+   python -c "import pyrealsense2 as rs; [print(d.get_info(rs.camera_info.name), d.get_info(rs.camera_info.serial_number), 'USB', d.get_info(rs.camera_info.usb_type_descriptor)) for d in rs.context().query_devices()]"
+   ```
+
+   Each camera should be listed with `USB 3.x`. If one shows `USB 2.x`, move it to
+   another port or change the cable.
+
+4. Close RealSense Viewer and any other program using the cameras: a camera can only
+   be opened by one program at a time.
+
+## Connecting the phone
+
+The phone and the laptop must be on the same network. Either:
+
+- connect both to the same Wi-Fi, **or**
+- turn on **Mobile hotspot** on the laptop (Windows Settings → Network & internet →
+  Mobile hotspot) and connect the phone to it. The laptop's address is then usually
+  `192.168.137.1`.
+
+The first time you run the app, Windows Firewall asks whether to allow Python on the
+network. Allow it on **private** networks, otherwise the phone cannot connect.
+
+## Running
+
+```powershell
+.venv\Scripts\Activate.ps1
+python realsense_web.py
+```
+
+The console shows the cameras it found, the exposure applied to each, and the
+addresses to open on the phone:
+
+```
+Cameras found: 135122077797, 902512070389
+[135122077797] exposure 3.9 ms, gain 100
+[902512070389] exposure 3.9 ms, gain 100
+
+Open one of these addresses on the phone:
+   http://192.168.1.81:5000
+```
+
+Open one of the addresses in the phone's browser. Stop the app with `Ctrl+C`.
+
+## Using the app
+
+| Control | What it does |
+|---|---|
+| Live view | One preview per camera, labelled with its serial number |
+| **SHOOT** | Saves a full-resolution JPEG from every camera at the same moment. The phone vibrates and the counter goes up |
+| **● REC** | Starts recording on all cameras; the button blinks and shows the elapsed time. Press **⏹** to stop |
+| Thumbnail (left) | Opens the photo gallery: tap a shot to view it full size, swipe or use *Newer/Older*, *Delete* |
+| 🎬 | Opens the video gallery: play or delete recordings |
+
+While a gallery is open, the live view is paused to save Wi-Fi bandwidth.
+
+Keep the phone screen on while recording. If the screen locks, the browser pauses the
+page and the timer appears frozen; recording continues on the laptop. Reload the page
+to resync.
+
+**Deleting** does not erase anything: the shot or recording is moved to
+`captures/_deleted/`, so it can be recovered.
+
+## Output
+
+Everything is saved on the laptop in `captures/`:
+
+```
+captures/
+├── 20261202_154015_942/              # a photo (date_time_milliseconds)
+│   ├── 135122077797_color.jpg        # one JPEG per camera, file name = camera serial
+│   └── 902512070389_color.jpg
+├── 20261202_154652_video/            # a recording
+│   ├── 135122077797_color.mp4
+│   └── 902512070389_color.mp4
+└── _deleted/                         # deleted shots and recordings
+```
+
+`captures/` is excluded from git.
+
+## Settings
+
+Edit the constants at the top of `realsense_web.py`, then restart the app.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `COLOR_RES` | `(1920, 1080)` | Camera resolution. `(1280, 720)` gives smaller files and less CPU load |
+| `FPS` | `30` | Camera frame rate |
+| `AUTO_EXPOSURE` | `False` | `True` lets the camera choose exposure (longer in dim light, more motion blur) |
+| `EXPOSURE` | `40` | Exposure in 0.1 ms units (`40` = 4 ms). Shorter = less motion blur but darker |
+| `GAIN` | `100` | Sensor gain, `0`–`128`. Higher = brighter but noisier |
+| `POWER_LINE_FREQUENCY` | `3` | `1` = 50 Hz, `2` = 60 Hz, `3` = auto, `0` = off. Set to your mains frequency if you see horizontal bands |
+| `PREVIEW_WIDTH`, `PREVIEW_FPS`, `PREVIEW_QUALITY` | `480`, `10`, `65` | Size, rate and JPEG quality of the phone preview (does not affect saved files) |
+| `STATS_PERIOD` | `5` | How often (seconds) to print recording statistics |
+| `PORT` | `5000` | Web server port |
+
+### Getting sharp images
+
+For a dataset, motion blur matters more than resolution. With the camera default
+(15.6 ms) anything moving is smeared. The app defaults to 4 ms, which is about 4× less
+blur. If the image is too dark:
+
+1. add light to the scene (best: no extra noise),
+2. raise `GAIN` up to `128`,
+3. raise `EXPOSURE` to `60`–`80` (6–8 ms).
+
+Also move the cameras slowly: the D435 colour sensor uses a rolling shutter, so fast
+motion also skews the image. The colour lens has fixed focus, so objects closer than
+roughly 30–50 cm look soft.
+
+## Recording statistics
+
+While recording, the console prints a line per camera every `STATS_PERIOD` seconds:
+
+```
+[135122077797] camera delivered 30.0 fps (lost 0), processing 3 ms/frame, written 30.0 fps
+```
+
+- **camera delivered**: frames that reached the app
+- **lost**: frames that never arrived (USB bandwidth problem, or the app too slow)
+- **written**: frames encoded into the video
+
+When recording stops, the video's frame rate is set to the rate actually achieved, so
+playback always matches real time.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `No matching distribution found for pyrealsense2` | Your Python is too new or 32-bit. Use 64-bit Python 3.9–3.14 (see *Installation*) |
+| `No RealSense cameras found` | Check the cables, close RealSense Viewer, try another port |
+| `[serial] failed to start` | Usually USB bandwidth: move that camera to its own USB 3 port, not through a hub |
+| Lines with `lost` above 0 | Frames are being dropped on USB: change port or cable, or lower `COLOR_RES` |
+| Phone can't open the page | Same network? Allow Python in Windows Firewall (private networks). Try each address the app prints |
+| Image too dark | See *Getting sharp images* |
+| Horizontal bands or flicker | Set `POWER_LINE_FREQUENCY` to `1` (50 Hz) or `2` (60 Hz) |
+| Timer frozen on the phone | The screen locked or the tab went to the background; reload the page |
+| Video won't play in the phone browser | Videos use the MPEG-4 (`mp4v`) codec, which some mobile browsers can't play. Copy the file to the laptop and open it in VLC or any desktop player |
