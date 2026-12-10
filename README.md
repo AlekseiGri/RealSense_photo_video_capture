@@ -122,7 +122,8 @@ to resync.
 
 **Watch the live view on the phone only, not in a browser on the laptop.** Encoding two
 Full HD videos takes most of the laptop's CPU; a browser showing the preview on the
-same laptop takes enough of the rest that recordings drop to ~24 fps instead of 30.
+same laptop takes enough of the rest that recordings drop to 21–24 fps instead of 30.
+Running on battery barely matters (~29 fps with the phone only).
 
 **Deleting** does not erase anything: the shot or recording is moved to
 `captures/_deleted/`, so it can be recovered.
@@ -206,13 +207,18 @@ Edit the constants at the top of `realsense_web.py`, then restart the app.
 
 ### Getting sharp images
 
-For a dataset, motion blur matters more than resolution. With the camera default
-(15.6 ms) anything moving is smeared. The app defaults to 4 ms, which is about 4× less
-blur. If the image is too dark:
+For a dataset, motion blur matters more than resolution. The shorter the exposure, the
+less a moving object is smeared, but the darker the image. The app starts in manual
+mode with 15.6 ms (`EXPOSURE = 156`, the camera default); `40` (4 ms) gives about
+4× less blur but needs good light.
 
-1. add light to the scene (best: no extra noise),
-2. raise `GAIN` up to `128`,
-3. raise `EXPOSURE` to `60`–`80` (6–8 ms).
+If the image is too dark:
+
+1. switch the **AE** button to **AUTO**: the cameras brighten the image themselves, at
+   the cost of more blur in dim light (the frame rate stays at 30 fps),
+2. add light to the scene (best: bright image with a short exposure and no extra noise),
+3. in manual mode, raise `GAIN` up to `128` (brighter but noisier) or `EXPOSURE`
+   (brighter but more blur).
 
 Also move the cameras slowly: the D435 colour sensor uses a rolling shutter, so fast
 motion also skews the image. The colour lens has fixed focus, so objects closer than
@@ -241,7 +247,7 @@ playback always matches real time.
 | `No RealSense cameras found` | Check the cables, close RealSense Viewer, try another port |
 | `[serial] failed to start` | Usually USB bandwidth: move that camera to its own USB 3 port, not through a hub |
 | Lines with `lost` above 0 | Frames are being dropped on USB: change port or cable, or lower `COLOR_RES` |
-| `delivered 30 fps` but `written` well below 30 | The laptop can't encode fast enough. Close the app's page in the laptop's browser (use the phone), close other heavy programs, keep the laptop on the charger. If it still isn't enough, set `COLOR_RES = (1280, 720)` |
+| `delivered 30 fps` but `written` well below 30 | The laptop can't encode fast enough. Close the app's page in the laptop's browser (use the phone), close other heavy programs. Running on battery is fine (tested: ~29 fps). If it still isn't enough, set `COLOR_RES = (1280, 720)` |
 | Phone can't open the page | Same network? Allow Python in Windows Firewall (private networks). Try each address the app prints |
 | Image too dark | Switch the **AE** button to **AUTO**, or add light; see *Getting sharp images* |
 | Horizontal bands or flicker | Set `POWER_LINE_FREQUENCY` to `1` (50 Hz) or `2` (60 Hz) |
