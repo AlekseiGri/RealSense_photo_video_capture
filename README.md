@@ -176,6 +176,12 @@ sorting by name keeps them in recording order.
 | `--out` | `frames` | Output folder (created if missing) |
 | `--interval` | `1.0` | Seconds between saved photos, e.g. `0.5` = 2 photos per second |
 | `--quality` | `95` | JPEG quality, 0–100 |
+| `--filter` | off | Keep only useful photos (see below) |
+| `--review` | off | With `--filter`: also save the rejected photos, sorted into folders, to check the filter by eye |
+| `--min-brightness` | `25` | Mean brightness (0–255) below which a photo counts as dark |
+| `--rel-sharpness` | `0.5` | A photo counts as blurry if its sharpness is below this fraction of the video's median sharpness |
+| `--min-sharpness` | `0` (off) | Additionally, a fixed sharpness below which a photo is always blurry |
+| `--min-diff` | `8` | How many of 64 hash bits must differ from the last kept photo; fewer = duplicate |
 
 Examples:
 
@@ -187,6 +193,50 @@ python extract_frames.py captures\20261209_144646_video      # only one recordin
 
 Running it again overwrites photos with the same names, so it is safe to repeat.
 `frames/` is excluded from git.
+
+### Filtering out bad and repeated frames
+
+Photos taken every second are often nearly identical (the camera stood still) or
+smeared (the camera moved). With `--filter` the script, entirely locally:
+
+1. scores about 10 frames in each interval and takes the **sharpest** one instead of
+   the first one;
+2. drops it as **dark** if its mean brightness is below `--min-brightness`;
+3. drops it as **blurry** if its sharpness (variance of the Laplacian: sharp edges give
+   high values) is below half (`--rel-sharpness`) of the typical (median) sharpness of
+   the same video. The limit is relative because the score depends on the scene: a
+   plain concrete floor in dim light scores 10–25 even in focus, a busy office 150–300;
+4. drops it as a **duplicate** if it looks almost the same as the last kept photo of
+   that video (perceptual hash: the frame is shrunk to 9×8 pixels and turned into 64
+   bits; fewer than `--min-diff` bits differ).
+
+The thresholds depend on the scenes, so check them on a sample first with `--review`:
+
+```powershell
+python extract_frames.py --filter --review --out review captures\20261210_160324_video
+```
+
+```
+review/
+├── kept/        # what would go into the dataset
+├── dark/
+├── blurry/
+├── duplicate/
+└── report.csv   # brightness, sharpness and hash difference of every photo
+```
+
+In review mode the scores are added to the file names, e.g.
+`..._0012.03s_b110_s272_d5.jpg` = brightness 110, sharpness 272, 5 bits differ from the
+last kept photo. Look through the folders, adjust the thresholds if needed, then run
+without `--review` to get only the kept photos:
+
+```powershell
+python extract_frames.py --filter
+```
+
+The script prints each video's median sharpness and blur limit, and `report.csv` has
+a `blur_limit` column. Filtering takes about 25 minutes for
+an hour of video from two cameras.
 
 ## Settings
 
