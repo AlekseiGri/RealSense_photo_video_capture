@@ -139,6 +139,49 @@ captures/
 
 `captures/` is excluded from git.
 
+## Cutting videos into photos
+
+`extract_frames.py` turns the recorded videos into JPG photos (for example, to
+build a training dataset) and saves them all into one folder. The cameras and
+the web app are not needed for this, only the virtual environment:
+
+```powershell
+.venv\Scripts\Activate.ps1
+python extract_frames.py
+```
+
+By default it takes every video in `captures/` (except `captures/_deleted/`),
+saves one photo per second of video and writes them to `frames/`:
+
+```
+frames/
+├── 20261209_144646_video_135122077797_0000.00s.jpg   # recording_camera serial_time in video
+├── 20261209_144646_video_135122077797_0001.00s.jpg
+├── ...
+└── 20261209_144646_video_902512070389_0000.00s.jpg
+```
+
+Photos from different recordings and cameras never overwrite each other, and
+sorting by name keeps them in recording order.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `inputs` (positional) | `captures` | Recording folders or `.mp4` files to process; folders are searched recursively |
+| `--out` | `frames` | Output folder (created if missing) |
+| `--interval` | `1.0` | Seconds between saved photos, e.g. `0.5` = 2 photos per second |
+| `--quality` | `95` | JPEG quality, 0–100 |
+
+Examples:
+
+```powershell
+python extract_frames.py --interval 0.5                      # 2 photos per second
+python extract_frames.py --out D:\dataset\frames             # another output folder
+python extract_frames.py captures\20261209_144646_video      # only one recording
+```
+
+Running it again overwrites photos with the same names, so it is safe to repeat.
+`frames/` is excluded from git.
+
 ## Settings
 
 Edit the constants at the top of `realsense_web.py`, then restart the app.

@@ -44,8 +44,8 @@ FPS = 30
 # A short exposure removes motion blur but darkens the image; compensate with
 # more light (best) or GAIN (adds noise).
 AUTO_EXPOSURE = False
-EXPOSURE = 40            # in 0.1 ms units: 40 = 4 ms (camera default 156 = 15.6 ms)
-GAIN = 100               # 0..128, camera default 64
+EXPOSURE = 156            # in 0.1 ms units: 40 = 4 ms (camera default 156 = 15.6 ms)
+GAIN = 64               # 0..128, camera default 64
 POWER_LINE_FREQUENCY = 3  # against banding from flickering lights: 0 off, 1 = 50 Hz, 2 = 60 Hz, 3 auto
 
 PREVIEW_WIDTH = 480      # phone preview width (smaller = smoother over Wi-Fi)
