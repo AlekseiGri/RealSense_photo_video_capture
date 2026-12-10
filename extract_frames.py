@@ -229,8 +229,8 @@ def main():
     ap.add_argument("--min-sharpness", type=float, default=0,
                     help="additionally, a fixed sharpness below which a frame is always blurry "
                          "(default: 0 = off)")
-    ap.add_argument("--min-diff", type=int, default=8,
-                    help="hash bits (of 64) that must differ from the last kept photo (default: 8)")
+    ap.add_argument("--min-diff", type=int, default=16,
+                    help="hash bits (of 64) that must differ from the last kept photo (default: 16)")
     args = ap.parse_args()
     if args.review and not args.filter:
         ap.error("--review needs --filter")

@@ -181,7 +181,7 @@ sorting by name keeps them in recording order.
 | `--min-brightness` | `25` | Mean brightness (0–255) below which a photo counts as dark |
 | `--rel-sharpness` | `0.5` | A photo counts as blurry if its sharpness is below this fraction of the video's median sharpness |
 | `--min-sharpness` | `0` (off) | Additionally, a fixed sharpness below which a photo is always blurry |
-| `--min-diff` | `8` | How many of 64 hash bits must differ from the last kept photo; fewer = duplicate |
+| `--min-diff` | `16` | How many of 64 hash bits must differ from the last kept photo; fewer = duplicate. Above ~20, new small objects get lost: the hash sees mostly large shapes such as a long cable |
 
 Examples:
 
