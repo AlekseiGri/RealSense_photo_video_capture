@@ -94,8 +94,8 @@ addresses to open on the phone:
 
 ```
 Cameras found: 135122077797, 902512070389
-[135122077797] exposure 3.9 ms, gain 100
-[902512070389] exposure 3.9 ms, gain 100
+[135122077797] manual exposure 15.6 ms, gain 64
+[902512070389] manual exposure 15.6 ms, gain 64
 
 Open one of these addresses on the phone:
    http://192.168.1.81:5000
@@ -110,6 +110,7 @@ Open one of the addresses in the phone's browser. Stop the app with `Ctrl+C`.
 | Live view | One preview per camera, labelled with its serial number |
 | **SHOOT** | Saves a full-resolution JPEG from every camera at the same moment. The phone vibrates and the counter goes up |
 | **● REC** | Starts recording on all cameras; the button blinks and shows the elapsed time. Press **⏹** to stop |
+| **AE: MANUAL / AUTO** | Switches auto exposure on all cameras at once, also while recording. **MANUAL** uses the fixed `EXPOSURE`/`GAIN` (sharper, darker in dim light). **AUTO** (green) lets the cameras choose exposure and gain like RealSense Viewer does (brighter, more motion blur) |
 | Thumbnail (left) | Opens the photo gallery: tap a shot to view it full size, swipe or use *Newer/Older*, *Delete* |
 | 🎬 | Opens the video gallery: play or delete recordings |
 
@@ -118,6 +119,10 @@ While a gallery is open, the live view is paused to save Wi-Fi bandwidth.
 Keep the phone screen on while recording. If the screen locks, the browser pauses the
 page and the timer appears frozen; recording continues on the laptop. Reload the page
 to resync.
+
+**Watch the live view on the phone only, not in a browser on the laptop.** Encoding two
+Full HD videos takes most of the laptop's CPU; a browser showing the preview on the
+same laptop takes enough of the rest that recordings drop to ~24 fps instead of 30.
 
 **Deleting** does not erase anything: the shot or recording is moved to
 `captures/_deleted/`, so it can be recovered.
@@ -190,9 +195,10 @@ Edit the constants at the top of `realsense_web.py`, then restart the app.
 |---|---|---|
 | `COLOR_RES` | `(1920, 1080)` | Camera resolution. `(1280, 720)` gives smaller files and less CPU load |
 | `FPS` | `30` | Camera frame rate |
-| `AUTO_EXPOSURE` | `False` | `True` lets the camera choose exposure (longer in dim light, more motion blur) |
-| `EXPOSURE` | `40` | Exposure in 0.1 ms units (`40` = 4 ms). Shorter = less motion blur but darker |
-| `GAIN` | `100` | Sensor gain, `0`–`128`. Higher = brighter but noisier |
+| `AUTO_EXPOSURE` | `False` | Exposure mode at startup. `True` lets the camera choose exposure (longer in dim light, more motion blur). Can be switched from the phone with the **AE** button |
+| `AUTO_EXPOSURE_KEEP_FPS` | `True` | In auto mode, keep the full frame rate instead of lowering it to get a longer exposure in dim light |
+| `EXPOSURE` | `156` | Manual exposure in 0.1 ms units (`156` = 15.6 ms). Shorter = less motion blur but darker |
+| `GAIN` | `64` | Manual sensor gain, `0`–`128`. Higher = brighter but noisier |
 | `POWER_LINE_FREQUENCY` | `3` | `1` = 50 Hz, `2` = 60 Hz, `3` = auto, `0` = off. Set to your mains frequency if you see horizontal bands |
 | `PREVIEW_WIDTH`, `PREVIEW_FPS`, `PREVIEW_QUALITY` | `480`, `10`, `65` | Size, rate and JPEG quality of the phone preview (does not affect saved files) |
 | `STATS_PERIOD` | `5` | How often (seconds) to print recording statistics |
@@ -235,8 +241,9 @@ playback always matches real time.
 | `No RealSense cameras found` | Check the cables, close RealSense Viewer, try another port |
 | `[serial] failed to start` | Usually USB bandwidth: move that camera to its own USB 3 port, not through a hub |
 | Lines with `lost` above 0 | Frames are being dropped on USB: change port or cable, or lower `COLOR_RES` |
+| `delivered 30 fps` but `written` well below 30 | The laptop can't encode fast enough. Close the app's page in the laptop's browser (use the phone), close other heavy programs, keep the laptop on the charger. If it still isn't enough, set `COLOR_RES = (1280, 720)` |
 | Phone can't open the page | Same network? Allow Python in Windows Firewall (private networks). Try each address the app prints |
-| Image too dark | See *Getting sharp images* |
+| Image too dark | Switch the **AE** button to **AUTO**, or add light; see *Getting sharp images* |
 | Horizontal bands or flicker | Set `POWER_LINE_FREQUENCY` to `1` (50 Hz) or `2` (60 Hz) |
 | Timer frozen on the phone | The screen locked or the tab went to the background; reload the page |
 | Video won't play in the phone browser | Videos use the MPEG-4 (`mp4v`) codec, which some mobile browsers can't play. Copy the file to the laptop and open it in VLC or any desktop player |

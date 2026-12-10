@@ -43,7 +43,11 @@ FPS = 30
 # Color camera exposure, applied identically to all cameras at startup.
 # A short exposure removes motion blur but darkens the image; compensate with
 # more light (best) or GAIN (adds noise).
+# AUTO_EXPOSURE is the startup mode; it can be switched from the phone (AE button).
+# In auto mode the camera picks exposure and gain itself (brighter in dim light,
+# but more motion blur); EXPOSURE/GAIN are used only in manual mode.
 AUTO_EXPOSURE = False
+AUTO_EXPOSURE_KEEP_FPS = True  # in auto mode, never lower the fps to get a longer exposure
 EXPOSURE = 156            # in 0.1 ms units: 40 = 4 ms (camera default 156 = 15.6 ms)
 GAIN = 64               # 0..128, camera default 64
 POWER_LINE_FREQUENCY = 3  # against banding from flickering lights: 0 off, 1 = 50 Hz, 2 = 60 Hz, 3 auto
@@ -161,7 +165,9 @@ class Camera:
         cfg.enable_device(serial)
         cfg.enable_stream(rs.stream.color, *COLOR_RES, rs.format.bgr8, FPS)
         profile = self.pipeline.start(cfg)
-        self._apply_exposure(profile.get_device().first_color_sensor())
+        self.sensor = profile.get_device().first_color_sensor()
+        self.sensor.set_option(rs.option.power_line_frequency, POWER_LINE_FREQUENCY)
+        self.set_auto_exposure(AUTO_EXPOSURE)
         self.latest_color = None
         self.lock = threading.Lock()
         self.new_frame_event = threading.Event()
@@ -177,16 +183,24 @@ class Camera:
         self.running = True
         threading.Thread(target=self._loop, daemon=True).start()
 
-    def _apply_exposure(self, sensor):
-        sensor.set_option(rs.option.power_line_frequency, POWER_LINE_FREQUENCY)
-        sensor.set_option(rs.option.enable_auto_exposure, 1 if AUTO_EXPOSURE else 0)
-        if AUTO_EXPOSURE:
+    def set_auto_exposure(self, on):
+        """Switch between auto exposure and the fixed EXPOSURE/GAIN. Works while
+        streaming and recording."""
+        sensor = self.sensor
+        if sensor.supports(rs.option.auto_exposure_priority):
+            # 1 (camera default) lets auto exposure drop the fps in dim light
+            sensor.set_option(rs.option.auto_exposure_priority, 0 if AUTO_EXPOSURE_KEEP_FPS else 1)
+        sensor.set_option(rs.option.enable_auto_exposure, 1 if on else 0)
+        if on:
             print(f"[{self.serial}] auto exposure on")
             return
         sensor.set_option(rs.option.exposure, EXPOSURE)
         sensor.set_option(rs.option.gain, GAIN)
-        print(f"[{self.serial}] exposure {sensor.get_option(rs.option.exposure) / 10:g} ms, "
+        print(f"[{self.serial}] manual exposure {sensor.get_option(rs.option.exposure) / 10:g} ms, "
               f"gain {sensor.get_option(rs.option.gain):g}")
+
+    def auto_exposure_on(self):
+        return bool(self.sensor.get_option(rs.option.enable_auto_exposure))
 
     def _reset_stats(self):
         self.stat_t0 = time.time()
@@ -507,9 +521,28 @@ def shot_delete(folder):
     return jsonify({"ok": True})
 
 
+def auto_exposure_state():
+    return all(cam.auto_exposure_on() for cam in cameras.values()) if cameras else False
+
+
+@app.route("/exposure/auto", methods=["POST"])
+def exposure_auto():
+    """Body {"on": true|false}: switch auto exposure on all cameras."""
+    on = bool((request.get_json(silent=True) or {}).get("on"))
+    errors = []
+    for serial, cam in cameras.items():
+        try:
+            cam.set_auto_exposure(on)
+        except Exception as e:
+            errors.append(f"{serial}: {e}")
+            print(f"[{serial}] could not switch auto exposure: {e}")
+    return jsonify({"ok": not errors, "auto": auto_exposure_state(), "errors": errors})
+
+
 @app.route("/status")
 def status():
-    return jsonify({"cameras": list(cameras.keys()), "count": shot_count})
+    return jsonify({"cameras": list(cameras.keys()), "count": shot_count,
+                    "auto": auto_exposure_state()})
 
 
 PAGE = """<!doctype html>
@@ -569,6 +602,7 @@ PAGE = """<!doctype html>
   <button id="vidbtn" title="Videos">🎬</button>
   <div class="side">
     <button class="btn" id="rec">● REC</button>
+    <button class="btn" id="ae">AE: …</button>
     <div>Shots: <b id="count">0</b></div>
     <div id="msg"></div>
   </div>
@@ -639,8 +673,29 @@ async function loadShots() {
 fetch("/status").then(r => r.json()).then(j => {
   serials = j.cameras;
   $("count").textContent = j.count;
+  setAe(j.auto);
   render();
 });
+
+// ---------- auto exposure ----------
+let aeOn = false;
+function setAe(on) {
+  aeOn = on;
+  $("ae").textContent = "AE: " + (on ? "AUTO" : "MANUAL");
+  $("ae").style.background = on ? "#2a6" : "#333";
+}
+$("ae").onclick = async () => {
+  try {
+    const r = await (await fetch("/exposure/auto", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ on: !aeOn }) })).json();
+    setAe(r.auto);
+    $("msg").textContent = r.ok ? (r.auto ? "Auto exposure" : "Manual exposure")
+                                : "AE error: " + r.errors.join(", ");
+  } catch (e) {
+    $("msg").textContent = "No connection to laptop";
+  }
+};
 loadShots();
 
 const btn = $("shoot");
